@@ -27,7 +27,8 @@ Then open <http://localhost:8000>.
 
 | File | What it holds |
 | --- | --- |
-| `index.html` | Page and styles |
+| `index.html` | Page, styles and the loading screen |
+| `cursors.css` | Mouse pointers, rendered from 3D models |
 | `app.js` | Pages, progress, quizzes, checklist and the helper's replies |
 | `data.js` | Subjects, topics, questions and videos |
 | `formulas.js` | All formulas, in LaTeX |
