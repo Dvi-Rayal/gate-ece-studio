@@ -299,7 +299,7 @@ function route() { clearInterval(qt); F3.detach?.(); const h = location.hash.sli
   const c = H ? 'home' : h.startsWith('lab') ? 'labs' : h.startsWith('f-') ? 'formulas' : h[1] === '-' ? 'subjects' : h; $$('nav a').forEach(a => a.hash === '#' + c ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); if (!h.startsWith('f-')) scrollTo(0, 0); chips(); }
 function start(d) { paint(); settle(); if (d?.Q) Q = d.Q; if (d?.open) openS = new Set(d.open); P = PALS[get('set:board', 'green')] || PALS.green; face(); addEventListener('hashchange', route); let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (city && cityKey !== get('set:board', 'green') + (innerWidth / innerHeight < .95)) { const h = location.hash.slice(1); if (!$('#home').hidden) home(); else if (h.startsWith('s-')) showCity($('#st'), h.slice(2)); } }, 300); }); route(); connect(); if (flat3()) setTimeout(() => F3.load().catch(() => {}), 2500); }
 addEventListener('pagehide', stop);
-const hot = window.claude?.hot; hot?.snapshot?.(() => ({ Q, open: openS ? [...openS] : null })); hot?.ready ? hot.ready(boot) : boot(hot?.data);
+const hot = window.claude?.hot; hot?.snapshot?.(() => ({ Q, open: openS ? [...openS] : null })); if (window.BOOT) BOOT.here = true; hot?.ready ? hot.ready(boot) : boot(hot?.data);
 // The last LED waits for the first 3D frame, then the loading screen opens. It always opens, even if something above failed.
 function boot(d) {
   const B = window.BOOT, el = document.getElementById('boot'); if (!B || !el || d) { el?.remove(); return start(d); }

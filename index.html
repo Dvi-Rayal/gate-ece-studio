@@ -46,11 +46,15 @@ nav{position:sticky;top:0;z-index:5;display:flex;gap:4px;align-items:center;back
   window.BOOT = (k, text) => { if (over) return; for (let j = 0; n < k; n++, j++) { L[n].style.transitionDelay = j * 70 + 'ms'; L[n].className = 'lit'; } const p = Math.round(n / 9 * 100); T.textContent = text; N.textContent = p + '%'; B.setAttribute('aria-valuenow', p); B.setAttribute('aria-valuetext', text); };
   BOOT.end = () => { if (over) return; BOOT(9, 'Ready'); over = true; B.className = 'full'; setTimeout(() => { B.classList.add('go'); setTimeout(() => B.remove(), 600); }, 380); };
   const slow = setTimeout(() => { if (!over && n < 8) T.textContent = 'Still loading, the connection is slow'; }, 12000);
-  addEventListener('load', () => setTimeout(() => { clearTimeout(slow); if (over || n >= 8) return; B.className = 'bad'; T.textContent = 'Some files did not load. Check your internet.'; N.remove(); const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = 'Try again'; b.onclick = () => location.reload(); B.append(b); b.focus(); }, 2500));
+  // The site sets data-pal as soon as it runs. If it is running, open it, even when an older saved app.js never reported here.
+  const up = () => !over && n < 8 && document.documentElement.dataset.pal && (clearTimeout(slow), BOOT.end(), true);
+  addEventListener('load', () => { if (up()) return; setTimeout(() => { clearTimeout(slow); if (over || n >= 8 || BOOT.here || up()) return; B.className = 'bad'; T.textContent = 'Some files did not load.'; N.remove(); const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = 'Try again'; b.onclick = again; B.append(b); b.focus(); }, 4000); });
+  // Fetch every file fresh, past the browser's saved copies, then reload.
+  async function again() { this.disabled = true; this.textContent = 'Getting the files…'; const u = [...document.querySelectorAll('script[src],link[rel=stylesheet]')].map(e => e.src || e.href); try { await Promise.race([Promise.allSettled(u.map(x => fetch(x, { cache: 'reload', mode: 'no-cors' }))), new Promise(k => setTimeout(k, 10000))]); } catch {} location.reload(); }
   if (window.claude?.hot?.data) { over = true; B.remove(); }
 })();
 </script>
-<link rel="stylesheet" href="cursors.css">
+<link rel="stylesheet" href="cursors.css?v=ef8e182c">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@600;700&family=Figtree:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <nav><b>GATE ECE studio</b><div><a href="#home">Home</a><a href="#subjects">Subjects</a><a href="#formulas">Formulas</a><a href="#labs">Labs</a><a href="#practice">Practice</a><a href="#revise">Revise</a></div></nav>
@@ -124,5 +128,5 @@ nav{position:sticky;top:0;z-index:5;display:flex;gap:4px;align-items:center;back
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script><script>BOOT(1, 'Loading the 3D engine')</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script><script>BOOT(2, 'Loading 65 topics')</script>
-<script src="data.js"></script><script src="subs.js"></script><script>BOOT(3, 'Loading 398 notes')</script><script src="notes.js"></script><script src="bot.js"></script><script>BOOT(5, 'Loading 2,008 formulas')</script><script src="formulas.js"></script><script>BOOT(6, 'Setting up the labs')</script><script src="sims.js"></script><script src="stage.js"></script><script src="labs3d.js"></script><script>BOOT(7, 'Almost there')</script><script src="f3d.js"></script><script src="app.js"></script>
+<script src="data.js?v=6233afa3"></script><script src="subs.js?v=ad6a98b9"></script><script>BOOT(3, 'Loading 398 notes')</script><script src="notes.js?v=1223dae5"></script><script src="bot.js?v=da8531e1"></script><script>BOOT(5, 'Loading 2,008 formulas')</script><script src="formulas.js?v=81a9602b"></script><script>BOOT(6, 'Setting up the labs')</script><script src="sims.js?v=4873f9ab"></script><script src="stage.js?v=d8171a3d"></script><script src="labs3d.js?v=b879a3d0"></script><script>BOOT(7, 'Almost there')</script><script src="f3d.js?v=4eae514a"></script><script src="app.js?v=b19cb3d5"></script>
 </body></html>

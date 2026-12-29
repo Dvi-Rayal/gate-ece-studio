@@ -3,7 +3,7 @@
 // so names and stars stay ordinary, sharp text while the letters rise out of the page.
 const F3 = (() => {
   const S = { ok: Stage.ok, data: null }; let loading = null; const cache = new Map(), DZ = 250, BT = 26;
-  S.load = () => loading = loading || fetch('formulas3d.json').then(r => { if (!r.ok) throw 0; return r.json(); }).then(d => { S.data = d; return d; }).catch(e => { loading = null; S.ok = false; throw e; });
+  S.load = () => loading = loading || fetch('formulas3d.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw 0; return r.json(); }).then(d => { S.data = d; return d; }).catch(e => { loading = null; S.ok = false; throw e; });
   const v2 = p => { const o = []; for (let i = 0; i < p.length; i += 2) o.push(new THREE.Vector2(p[i], p[i + 1])); return o; };
   function glyph(g, s) { // smaller letters get relatively thicker strokes, so exponents stay readable
     const b = s > .85 ? 1 : s > .6 ? .7 : .5, key = g + '|' + b; let r = cache.get(key); if (r) return r; const sh = S.data.g[g].map(([o, ...h]) => { const q = new THREE.Shape(v2(o)); q.holes = h.map(p => new THREE.Path(v2(p))); return q; }); const f = [], fn = [], e = [], en = [];
