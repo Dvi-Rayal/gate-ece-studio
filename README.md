@@ -29,6 +29,7 @@ Then open <http://localhost:8000>.
 | --- | --- |
 | `index.html` | Page, styles and the loading screen |
 | `cursors.css` | Mouse pointers, rendered from 3D models |
+| `boot-*.webp` | Loading screen pictures for each board colour, LEDs off and on |
 | `app.js` | Pages, progress, quizzes, checklist and the helper's replies |
 | `data.js` | Subjects, topics, questions and videos |
 | `formulas.js` | All formulas, in LaTeX |

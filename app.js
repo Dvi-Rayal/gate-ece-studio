@@ -304,6 +304,7 @@ const hot = window.claude?.hot; hot?.snapshot?.(() => ({ Q, open: openS ? [...op
 function boot(d) {
   const B = window.BOOT, el = document.getElementById('boot'); if (!B || !el || d) { el?.remove(); return start(d); }
   const once = f => { let k = 0; return () => { if (!k++) f(); }; }, end = once(() => B.end()), go = once(() => { try { start(d); } finally { requestAnimationFrame(() => requestAnimationFrame(end)); setTimeout(end, 1500); } });
-  B(8, 'Building your 3D board'); requestAnimationFrame(() => setTimeout(go, 0)); setTimeout(go, 200);
+  const soon = () => { requestAnimationFrame(() => setTimeout(go, 0)); setTimeout(go, 200); };
+  B(8, 'Building your 3D board'); Promise.race([B.pic, new Promise(k => setTimeout(k, 500))]).then(soon);
 }
 }
