@@ -2,6 +2,8 @@
 
 A 3D study site for the GATE Electronics and Communication (EC) paper. It runs entirely in the browser: no build step, no server, no AI.
 
+**Open the site:** <https://dvi-rayal.github.io/gate-ece-studio/>
+
 ## What is inside
 
 - 65 topics in 9 subjects, with a 3D model or lab for most of them
