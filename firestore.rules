@@ -1,0 +1,33 @@
+rules_version = '2';
+// GATE ECE studio: each person can reach only their own saved progress.
+// The leaderboard shows a chosen name, a picture number and scores, nothing else.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function mine(uid) { return request.auth != null && request.auth.uid == uid; }
+    function count(v, top) { return v is int && v >= 0 && v <= top; }
+
+    match /users/{uid} {
+      allow get, delete: if mine(uid);
+      allow create, update: if mine(uid)
+        && request.resource.data.keys().hasOnly(['json', 't'])
+        && request.resource.data.json is string
+        && request.resource.data.json.size() < 950000
+        && request.resource.data.t == request.time;
+    }
+
+    function row(d) {
+      return d.keys().hasOnly(['name', 'av', 'pts', 'topics', 'quiz', 'streak', 'last', 'wk', 't'])
+        && d.name is string && d.name.size() >= 2 && d.name.size() <= 24
+        && count(d.av, 11) && count(d.pts, 200000) && count(d.topics, 65) && count(d.quiz, 130) && count(d.streak, 2000)
+        && d.last is string && d.last.size() == 10
+        && d.wk is map && d.wk.size() == 1 && count(d.wk.values()[0], 20000)
+        && d.t == request.time;
+    }
+    match /board/{uid} {
+      allow get: if request.auth != null;
+      allow list: if request.auth != null && request.query.limit <= 50;
+      allow delete: if mine(uid);
+      allow create, update: if mine(uid) && row(request.resource.data);
+    }
+  }
+}

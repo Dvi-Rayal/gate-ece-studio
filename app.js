@@ -12,11 +12,12 @@ const get = (k, d) => S[k] ? S[k].v : d; let doc = null, live = false, tm = 0;
 let still = 0, log = null; // log: old values, so a big tick can be undone
 function set(k, v) { if (log && !(k in log)) log[k] = S[k] ? S[k].v : null; S[k] = { v, t: Date.now() }; if (!still) keep(); }
 const batch = f => { still++; log = {}; try { f(); } finally { still--; const l = log; log = null; keep(); batch.last = l; } return batch.last; };
-function keep() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch {} if (live) { clearTimeout(tm); tm = setTimeout(push, 1200); } }
+function keep() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch {} if (Cloud.on) { saved = false; if (live && !tm) tm = setTimeout(() => { tm = 0; push(); }, 4000); } else if (live) { clearTimeout(tm); tm = setTimeout(push, 1200); } }
 let busy = false, again = false;
-async function push() { if (busy) { again = true; return; } busy = true; try { await doc.set({ json: JSON.stringify(S) }); say('Progress is saved to your account and follows you to other devices.'); } catch { say('Could not sync just now. Progress is still saved in this browser.'); } busy = false; if (again) { again = false; push(); } }
-const say = m => { $('#sync').textContent = m; };
+async function push() { if (busy) { again = true; return; } busy = true; if (Cloud.on) { clearTimeout(tm); tm = 0; } try { if (Cloud.on) await saveOnline(); else { await doc.set({ json: JSON.stringify(S) }); say('Progress is saved to your account and follows you to other devices.'); } } catch (e) { say(Cloud.on ? why(e) : 'Could not sync just now. Progress is still saved in this browser.'); if (Cloud.on && live) { clearTimeout(tm); tm = setTimeout(() => { tm = 0; push(); }, 60000); } } busy = false; if (again) { again = false; push(); } }
+const say = m => { $('#sync').textContent = m; const e = $('#sync2'); if (e) e.textContent = m; };
 async function connect() {
+  if (Cloud.on) { if (owner) online(); else say('Progress is saved in this browser only. Make a profile to save it online.'); return; }
   say('Progress is saved in this browser. Connecting to your account…');
   try {
     const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]); const id = await user?.id(); if (!db || !id) throw 0;
@@ -294,10 +295,120 @@ $('#c-form').onsubmit = e => { e.preventDefault(); send($('#c-q').value); }; $('
 $('#c-log').onclick = e => { const a = e.target.closest('a'); if (a && phone() && a.hash) chatOpen(false); };
 document.addEventListener('click', e => { const b = e.target.closest('[data-ask]'); if (!b) return; chatOpen(true); const t = TOPIC[b.dataset.in], i = subs(t).indexOf(b.dataset.ask); answer(tellSub(t, i), `Explain ${b.dataset.ask}`); });
 
-function route() { clearInterval(qt); F3.detach?.(); const h = location.hash.slice(1) || 'home', id = h.slice(2); let ok = true; const H = !/^(subjects|formulas|labs|practice|revise)$/.test(h) && !(h.startsWith('f-') && TOPIC[id]) && !(h.startsWith('t-') && TOPIC[id]) && !(h.startsWith('s-') && SUBJECT[id]) && !(h.startsWith('lab-') && SIM[h.slice(4)]) && !(h.startsWith('lab3-') && LAB3[h.slice(5)]);
+// People: each person's profile, the daily question, the learning diary and the leaderboard
+const OWN = 'gate-ece-owner', DR = 'gate-ece-draft', slot = id => LS + ':' + id, disk = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
+let owner = disk.get(OWN) || '', saved = true, trouble = '';
+const pause = ms => new Promise(r => setTimeout(r, ms)), until = async (f, ms) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await pause(150); }, me = () => ({ name: get('me:name', '') || '', av: get('me:av', 0) || 0, pub: get('me:pub', 1) });
+const pic = (i, c = '') => `<span class="av ${c}" style="background-position:${i % 4 / 3 * 100}% ${Math.floor(i / 4) * 50}%"></span>`;
+const badge = () => { const m = me(); $('#me-b').innerHTML = (m.name ? pic(m.av) : '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="4"/><path d="M4 20.5c1-4 4-6 8-6s7 2 8 6"/></svg>') + `<span>${m.name ? esc(m.name) : 'Profile'}</span>`; };
+const renew = () => { home(); badge(); if (/^#(profile|leaderboard)$/.test(location.hash) && !$('#dlg').open) route(); };
+
+// Points: 20 a topic, 5 a subtopic, 10 a question you have right, 2 a formula card you know, 1 for each 5 focus minutes
+function points(since = 0, day = '') {
+  let p = 0, m = 0; const at = (k, ok = v => v) => { const e = S[k]; return e && ok(e.v) && e.t >= since; };
+  for (const t of TOPICS) { const d = at('done:' + t.id); if (d) p += 20; subs(t).forEach((_, i) => { if (at(sk(t, i)) || (d && !get(sk(t, i)))) p += 5; }); t.qs.forEach((_, i) => { if (at(`q:${t.id}:${i}`)) p += 10; }); }
+  for (const k in S) { if (k.startsWith('card:')) { if (at(k, v => v && v.box >= 1)) p += 2; } else if (k.startsWith('min:') && k.slice(4) >= day) m += S[k].v || 0; }
+  return Math.round(p + Math.floor(m / 5));
+}
+const monday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d; }, weekDay = () => today(-((new Date().getDay() + 6) % 7)), weekId = () => 'd' + weekDay().replace(/-/g, ''), quizRight = () => TOPICS.reduce((a, t) => a + t.qs.filter((_, i) => get(`q:${t.id}:${i}`) === 1).length, 0);
+const cap = (n, top) => Math.max(0, Math.min(top, Math.round(n) || 0));
+function row() { const m = me(); if (!m.name || !m.pub) return null; const s = streak(); return { name: m.name.slice(0, 24), av: cap(m.av, 11), pts: cap(points(), 200000), topics: TOPICS.filter(done).length, quiz: cap(quizRight(), 130), streak: cap(s, 2000), last: s ? today(isDay(today()) ? 0 : -1) : '0000-00-00', wk: { [weekId()]: cap(points(+monday(), weekDay()), 20000) } }; }
+
+// Saving. This browser keeps a copy at once; a signed-in person's copy also goes online a few seconds later.
+const write = () => disk.set(LS, JSON.stringify(S)), absorb = r => { let ch = false; for (const k in r) if (!S[k] || r[k].t > S[k].t) { S[k] = r[k]; ch = true; } return ch; };
+const hasWork = m => Object.keys(m).some(k => /^(done|sub|q|card|star|note|learn|min):/.test(k) && m[k].v);
+const WHY = { 'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site, then try again.', 'auth/network-request-failed': 'No internet connection. Check it and try again.', 'auth/unauthorized-domain': 'Sign-in is not allowed on this web address yet.', 'auth/operation-not-allowed': 'Google sign-in is not switched on yet.', 'permission-denied': 'The online storage refused this. Sign out and in again.', 'resource-exhausted': 'The free online storage is full for today. Your progress is safe in this browser and goes online tomorrow.' };
+const why = e => WHY[e?.code] || 'That did not work. Check your internet and try again.';
+async function saveOnline() {
+  const id = owner, all = await Cloud.save(S); if (owner !== id) return; if (absorb(all)) { settle(); write(); renew(); } await Cloud.post(row()); saved = true; trouble = ''; say('Everything is saved to your profile.');
+}
+async function joined(u) { // someone signed in, or was signed in already
+  live = false; badge(); if (!u) { if (owner) { trouble = 'You are signed out. Sign in again to keep saving online.'; say(trouble); } renew(); return; }
+  say('Getting your profile…'); const online = await Cloud.load(); if (Cloud.user?.uid !== u.uid) return;
+  if (owner && owner !== u.uid) { disk.set(slot(owner), JSON.stringify(S)); S = {}; turns = []; disk.set(CK, null); }
+  else if (!owner && hasWork(S) && hasWork(online) && !(await yes('Add the progress in this browser?', 'Someone studied here without signing in. If that was you, add it to your profile.', 'Yes, add it', 'No, leave it out'))) S = {};
+  owner = u.uid; disk.set(OWN, owner); let kept = {}; try { kept = JSON.parse(disk.get(slot(owner))) || {}; } catch {} absorb(kept); absorb(online); settle(); write(); disk.set(slot(owner), null); live = true; renew(); await push();
+}
+let going = null;
+const online = () => going || (going = (async () => { try { await Cloud.start(); Cloud.onuser = u => { joined(u).catch(e => { trouble = why(e); say(trouble); }); }; if (Cloud.user && !live) await joined(Cloud.user); else if (!Cloud.user && owner) await joined(null); return true; } catch (e) { going = null; trouble = 'Could not reach your profile. Your progress is safe in this browser and goes online when you are connected.'; say(trouble); return false; } })());
+if (Cloud.on) { addEventListener('online', () => { if (!owner) return; live ? push() : online(); }); document.addEventListener('visibilitychange', () => { if (document.hidden && live && !saved) { clearTimeout(tm); tm = 0; push(); } }); }
+
+// Dialogs
+const dlg = $('#dlg'); let shut = null;
+function modal(html, init) { return new Promise(ok => { let r = null; dlg.innerHTML = `<button type="button" class="c-x" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>${html}`; shut = v => { r = v; dlg.close(); }; dlg.querySelector('.c-x').onclick = () => shut(null); dlg.onclose = () => { dlg.innerHTML = ''; ok(r); }; init?.(); const h = dlg.querySelector('h2'); h.tabIndex = -1; h.autofocus = true; dlg.showModal(); }); }
+const pushNow = () => { if (Cloud.on && live) { clearTimeout(tm); tm = 0; push(); } };
+const yes = (h, p, a, b) => modal(`<h2>${h}</h2><p>${p}</p><p class="row"><button type="button" class="btn" data-y="1">${a}</button><button type="button" class="btn ghost" data-y="0">${b}</button></p>`, () => dlg.querySelectorAll('[data-y]').forEach(x => { x.onclick = () => shut(x.dataset.y === '1'); }));
+const G = '<button type="button" class="btn sun" data-goog disabled>Getting ready…</button><p class="err" role="alert"></p>';
+function armGoogle(root, then) { // the Google window opens only straight from a click, so its files load first
+  const b = root.querySelector('[data-goog]'), er = root.querySelector('.err'); if (!b) return; const ready = () => Cloud.start().then(() => { online(); b.disabled = false; b.textContent = 'Continue with Google'; er.textContent = ''; }, () => { b.disabled = false; b.textContent = 'Try again'; er.textContent = 'Could not reach Google. Check your internet.'; });
+  ready(); b.onclick = async () => { if (b.textContent === 'Try again') { b.disabled = true; b.textContent = 'Getting ready…'; return ready(); } er.textContent = ''; b.disabled = true; try { await Cloud.signIn(); b.textContent = 'Opening your profile…'; then?.(); trouble = ''; await until(() => trouble || (live && owner === Cloud.user?.uid), 30000); if (!me().name) await setup(); } catch (e) { b.disabled = false; b.textContent = 'Continue with Google'; if (!/popup-closed|cancelled-popup/.test(e?.code)) er.textContent = why(e); } };
+}
+const picks = n => `<fieldset class="pk"><legend>Picture</legend><div>${AV.map((a, i) => `<label title="${a[1]}"><input type="radio" name="av" value="${i}" ${i === n ? 'checked' : ''} aria-label="${a[1]}">${pic(i)}</label>`).join('')}</div></fieldset>`;
+const card = m => `<label class="fl">Name others will see<input type="text" id="me-n" maxlength="24" autocomplete="nickname" value="${esc(m.name)}"></label>${picks(m.av)}<label class="sw"><input type="checkbox" id="me-p" ${m.pub ? 'checked' : ''}><span>Show me on the leaderboard<small>Others see only this name, picture and your scores.</small></span></label>`;
+function readCard(root) { const n = root.querySelector('#me-n').value.replace(/\s+/g, ' ').trim(), er = root.querySelector('.err'); if (n.length < 2) { er.textContent = 'Type a name with at least 2 letters.'; root.querySelector('#me-n').focus(); return false; } batch(() => { set('me:name', n); set('me:av', +(root.querySelector('[name=av]:checked')?.value || 0)); set('me:pub', root.querySelector('#me-p').checked ? 1 : 0); }); badge(); pushNow(); return true; }
+const setup = () => modal(`<h2>Your profile</h2><p>Your progress is now saved online. Choose how you appear.</p><form>${card({ name: (Cloud.user?.name || '').split(' ')[0].slice(0, 24), av: Math.floor(Math.random() * 12), pub: 1 })}<p class="err" role="alert"></p><button class="btn">Save my profile</button></form>`, () => { dlg.querySelector('form').onsubmit = e => { e.preventDefault(); if (readCard(dlg)) shut(true); }; }).then(r => { renew(); return r; });
+const welcome = () => modal(`<div class="dp">${[0, 1, 9, 2, 10].map(i => pic(i)).join('')}</div><h2>Make your own profile</h2><p>Your ticks, scores, notes and streak are saved online and follow you to any device. You also join the leaderboard.</p><p class="mut">You sign in with Google. Other students see only the name and picture you choose, and your scores.</p>${G}<button type="button" class="lnk" data-no>Not now, study without a profile</button>`, () => { armGoogle(dlg, () => shut(true)); dlg.querySelector('[data-no]').onclick = () => shut(null); });
+
+// The daily question. Every answer is kept in the diary.
+function askLearn(first) {
+  return modal(`<div class="dq">${pic(9, 'xl')}<div><h2>${first ? 'Did you learn anything new?' : 'What did you learn?'}</h2><p>From a class, a book, a video or a friend, besides this website.</p></div></div><form><label class="fl">What was it?<textarea id="ln" rows="4" maxlength="2000" placeholder="For example: why a Zener diode holds its voltage steady">${esc(disk.get(DR) || '')}</textarea></label><label class="fl">Subject, if it fits one<select id="ls"><option value="">None</option>${SUBJECTS.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label><p class="err" role="alert"></p><p class="row"><button class="btn">Save to my diary</button><button type="button" class="btn ghost" data-no>${first ? 'Nothing new today' : 'Cancel'}</button></p></form>`, () => {
+    const t = dlg.querySelector('#ln'); t.oninput = () => disk.set(DR, t.value); dlg.querySelector('[data-no]').onclick = () => shut(null);
+    dlg.querySelector('form').onsubmit = e => { e.preventDefault(); const x = t.value.trim(); if (!x) { dlg.querySelector('.err').textContent = 'Write a few words first, or press the other button.'; t.focus(); return; } set('learn:' + Date.now(), { x, s: dlg.querySelector('#ls').value }); active(); disk.set(DR, null); pushNow(); shut(true); };
+  }).then(r => { if (first) set('asked:' + today(), 1); if (r) { renew(); toast('Saved to your learning diary.'); } return r; });
+}
+async function hello() { // what a visitor meets when the site opens
+  while (document.getElementById('boot')) await pause(200); badge(); await pause(500); if (dlg.open || !$('#chat').hidden) return;
+  const w = get('asked:profile'); if (Cloud.on && !owner && (!w || w <= today(-3))) { set('asked:profile', today()); if (!(await welcome())) return; await until(() => me().name && !dlg.open, 180000); if (!me().name) return; await pause(600); }
+  else { if (owner || window.claude) await until(() => live || trouble, 5000); if (Cloud.on && live && !me().name && !dlg.open) await setup(); }
+  if (!get('asked:' + today()) && !dlg.open) await askLearn(true);
+}
+
+const diary = () => Object.keys(S).filter(k => k.startsWith('learn:') && S[k].v).sort((a, b) => b.slice(6) - a.slice(6));
+const dayName = ms => { const d = new Date(+ms), k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; return k === today() ? 'Today' : k === today(-1) ? 'Yesterday' : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }); };
+const signCard = (h, p) => `<section class="band"><div class="sg"><h2>${h}</h2><p>${p}</p>${G}</div></section>`;
+const n0 = n => Number(n || 0).toLocaleString('en-IN');
+V.profile = () => {
+  const m = me(), inn = Cloud.on && !!Cloud.user, D = diary(); let last = '';
+  view.innerHTML = `<section class="lab3 solo"><div class="stage" id="st"><div class="cap"><h1>${esc(m.name || 'Your profile')}</h1><p>${m.name ? `${AV[m.av][1]} on the stand. Change it below.` : 'Your progress, your diary and your place on the leaderboard.'}</p></div></div></section>
+  ${Cloud.on && !inn ? signCard(owner ? 'Sign in again' : 'Save everything online', owner ? 'Your progress is still in this browser. Sign in to keep saving it online.' : 'Without a profile, your progress stays in this browser only. Sign in and what you have already ticked moves into your profile.') : ''}
+  <section class="band now"><div><b>${n0(points())}</b><span>points</span></div><div><b>${n0(points(+monday(), weekDay()))}</b><span>points this week</span></div><div><b>${TOPICS.filter(done).length}</b><span>of 65 topics done</span></div><div><b>${streak()}</b><span>day streak</span></div></section>
+  <section class="band"><div class="row"><h2>Learning diary</h2><button type="button" class="btn" id="dl-a" style="margin-left:auto">Add something new</button></div><p class="mut" style="margin-top:10px">What you learned outside this website. Other students cannot see it.</p><div class="dl">${D.length ? D.map(k => { const d = dayName(k.slice(6)), h = d === last ? '' : `<h3>${d}</h3>`; last = d; const v = S[k].v; return `${h}<div class="de"><p>${esc(v.x)}</p>${v.s && SUBJECT[v.s] ? `<a href="#s-${v.s}">${esc(SUBJECT[v.s].name)}</a>` : ''}<button type="button" class="lnk" data-d="${k}">Delete</button></div>`; }).join('') : '<p style="margin-top:18px">Nothing here yet. The site asks you once a day when you open it.</p>'}</div></section>
+  <section class="band" style="background:var(--pan)"><h2>Name and picture</h2><form id="me-f">${card(m)}<p class="err" role="alert"></p><button class="btn">Save changes</button></form></section>
+  <section class="band"><h2>Where this is saved</h2><p id="sync2" style="margin-top:12px">${esc($('#sync').textContent)}</p>${inn ? '<p class="row"><button type="button" class="btn ghost" id="me-o">Sign out</button><button type="button" class="lnk" id="me-x">Delete my profile and everything in it</button></p>' : ''}</section>`;
+  P = PALS[get('set:board', 'green')] || PALS.green; if (Stage.ok) { const s = badgeScene(m.av), h = $('#st'); s.pad = (W, H) => ({ t: Math.min(h.querySelector('.cap').offsetHeight + 14, H * .34), b: 6 }); Stage.show(h, s, AV[m.av][1] + ', 3D model. Drag to turn it.'); } else Stage.show($('#st'));
+  armGoogle(view); $('#dl-a').onclick = () => askLearn(false); $('.dl').onclick = e => { const k = e.target.dataset.d; if (!k) return; const old = get(k); set(k, null); V.profile(); toast('Deleted.', () => { set(k, old); V.profile(); }); };
+  $('#me-f').onsubmit = e => { e.preventDefault(); if (readCard($('#me-f'))) { V.profile(); toast('Profile saved.'); } };
+  if (inn) { $('#me-o').onclick = leave; $('#me-x').onclick = remove; }
+};
+async function leave() {
+  await until(() => !busy, 5000); if (!saved) await push(); if (!saved && !(await yes('Sign out without saving online?', 'There is no connection, so your latest changes are not online yet. This browser keeps them for the next time you sign in here.', 'Sign out', 'Stay signed in'))) return;
+  live = false; clearTimeout(tm); disk.set(slot(owner), saved ? null : JSON.stringify(S)); S = {}; [LS, OWN, CK, DR].forEach(k => disk.set(k, null)); try { await Cloud.signOut(); } catch {} location.hash = 'home'; location.reload();
+}
+async function remove() {
+  if (!(await yes('Delete your profile?', 'This deletes your ticks, scores, notes, diary and leaderboard place, online and in this browser. It cannot be undone.', 'Delete everything', 'Keep my profile'))) return;
+  live = false; clearTimeout(tm); try { await Cloud.erase(); } catch (e) { live = true; toast(why(e)); return; } S = {}; [LS, slot(owner), OWN, CK, DR].forEach(k => disk.set(k, null)); location.hash = 'home'; location.reload();
+}
+
+const TB = { week: ['This week', () => ['wk', weekId()], r => r.wk?.[weekId()], 'points'], all: ['All time', () => ['pts'], r => r.pts, 'points'], quiz: ['Quiz', () => ['quiz'], r => r.quiz, 'right'] }, seenTop = {}; let tab = 'week';
+V.leaderboard = async () => {
+  const inn = Cloud.on && !!Cloud.user, m = me(), mine = row() || { name: m.name || 'You', av: m.av, pts: points(), topics: TOPICS.filter(done).length, quiz: quizRight(), streak: streak(), last: today(), wk: { [weekId()]: points(+monday(), weekDay()) } }, val = TB[tab][2], u = TB[tab][3];
+  view.innerHTML = `<section class="lab3 solo"><div class="stage pod" id="st"><div class="cap"><h1>Leaderboard</h1></div></div></section><section class="band"><div class="tabs" role="group" aria-label="Show">${Object.keys(TB).map(k => `<button type="button" data-tab="${k}" aria-pressed="${k === tab}">${TB[k][0]}</button>`).join('')}</div><div id="lb"></div><details><summary>How points work</summary><ul><li>20 for each topic finished</li><li>5 for each subtopic ticked</li><li>10 for each question you have right</li><li>2 for each formula card you know</li><li>1 for every 5 minutes on the focus timer</li></ul><p>This week starts on Monday and counts only what you did since then. Quiz counts questions you have right, out of 130.</p></details></section>`;
+  const key = tab, L = $('#lb'), here = () => location.hash === '#leaderboard' && tab === key && document.contains(L), stand = R => { if (!here()) return; const h = $('#st'); P = PALS[get('set:board', 'green')] || PALS.green; if (!Stage.ok) return Stage.show(h); const s = podiumScene(R.slice(0, 3).map(r => ({ name: r.name, av: r.av, n: val(r), u }))); s.pad = () => ({ t: h.querySelector('.cap').offsetHeight + 8, b: 4 }); Stage.show(h, s, 'Podium in 3D: ' + (R.slice(0, 3).map((r, i) => `${i + 1}, ${r.name}, ${val(r)} ${u}`).join('; ') || 'no one yet')); };
+  $$('[data-tab]').forEach(b => { b.onclick = () => { tab = b.dataset.tab; V.leaderboard(); }; });
+  if (!Cloud.on) { stand(val(mine) ? [mine] : []); L.innerHTML = `<p>${window.claude ? 'The leaderboard everyone shares is on your public website: <a href="https://dvi-rayal.github.io/gate-ece-studio/#leaderboard">dvi-rayal.github.io/gate-ece-studio</a>. Here you see only your own score.' : 'The shared leaderboard is not switched on yet. Here you see only your own score.'}</p>`; return; }
+  if (!inn) { stand([]); L.innerHTML = owner && !trouble ? '<p class="ld" role="status">Opening your profile…</p>' : `<div class="sg"><h2>Join the leaderboard</h2><p>Sign in to see everyone's scores and add yours.</p>${G}</div>`; armGoogle(view); return; }
+  L.innerHTML = '<p class="ld" role="status">Counting the points…</p>';
+  try {
+    let c = seenTop[key]; if (!c || Date.now() - c.at > 45e3 || !saved) { if (!saved) await push(); c = seenTop[key] = { at: Date.now(), R: (await Cloud.top(TB[key][1]())).filter(r => val(r) > 0 && typeof r.name === 'string') }; } if (!here()) return; const R = c.R, my = R.findIndex(r => r.id === Cloud.user.uid); stand(R);
+    const line = (r, i) => `<li class="${r.id === Cloud.user.uid ? 'me' : ''}"><b>${i + 1}</b>${pic(cap(r.av, 11))}<span>${esc(r.name)}<small>${cap(r.topics, 65)} topics done${r.last >= today(-1) && r.streak > 1 ? `, ${cap(r.streak, 2000)} day streak` : ''}</small></span><i>${n0(val(r))}<small>${u}</small></i></li>`;
+    L.innerHTML = (R.length ? `<ol class="lb-l">${R.map(line).join('')}</ol>` : '<p>No scores yet. Tick a subtopic or answer a question and you are first.</p>') + (my >= 0 ? '' : !m.name || !m.pub ? '<p>You are not shown here. Turn on “Show me on the leaderboard” in <a href="#profile">your profile</a>.</p>' : R.length >= 50 ? `<p>You have ${n0(val(mine))} ${u}. You need ${n0(val(R[49]) + 1)} to enter the top 50.</p>` : R.length ? `<p>You have ${n0(val(mine))} ${u} so far.</p>` : '');
+  } catch (e) { if (!here()) return; stand([]); L.innerHTML = `<p>${esc(why(e))}</p><button type="button" class="btn">Try again</button>`; L.lastChild.onclick = V.leaderboard; }
+};
+
+function route() { clearInterval(qt); F3.detach?.(); const h = location.hash.slice(1) || 'home', id = h.slice(2); let ok = true; const H = !/^(subjects|formulas|labs|practice|revise|profile|leaderboard)$/.test(h) && !(h.startsWith('f-') && TOPIC[id]) && !(h.startsWith('t-') && TOPIC[id]) && !(h.startsWith('s-') && SUBJECT[id]) && !(h.startsWith('lab-') && SIM[h.slice(4)]) && !(h.startsWith('lab3-') && LAB3[h.slice(5)]);
   $('#home').hidden = !H; view.hidden = H; if (H) { view.innerHTML = ''; home(); } else if (V[h]) V[h](); else if (h.startsWith('lab-')) V.lab(h.slice(4)); else if (h.startsWith('lab3-')) V.lab3(h.slice(5)); else if (h[0] === 't') V.topic(TOPIC[id]); else if (h[0] === 'f') V.formulas(id); else V.subject(SUBJECT[id]);
   const c = H ? 'home' : h.startsWith('lab') ? 'labs' : h.startsWith('f-') ? 'formulas' : h[1] === '-' ? 'subjects' : h; $$('nav a').forEach(a => a.hash === '#' + c ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')); if (!h.startsWith('f-')) scrollTo(0, 0); chips(); }
-function start(d) { paint(); settle(); if (d?.Q) Q = d.Q; if (d?.open) openS = new Set(d.open); P = PALS[get('set:board', 'green')] || PALS.green; face(); addEventListener('hashchange', route); let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (city && cityKey !== get('set:board', 'green') + (innerWidth / innerHeight < .95)) { const h = location.hash.slice(1); if (!$('#home').hidden) home(); else if (h.startsWith('s-')) showCity($('#st'), h.slice(2)); } }, 300); }); route(); connect(); if (flat3()) setTimeout(() => F3.load().catch(() => {}), 2500); }
+function start(d) { paint(); settle(); if (d?.Q) Q = d.Q; if (d?.open) openS = new Set(d.open); P = PALS[get('set:board', 'green')] || PALS.green; face(); addEventListener('hashchange', route); let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (city && cityKey !== get('set:board', 'green') + (innerWidth / innerHeight < .95)) { const h = location.hash.slice(1); if (!$('#home').hidden) home(); else if (h.startsWith('s-')) showCity($('#st'), h.slice(2)); } }, 300); }); badge(); route(); connect(); if (!d) hello(); if (flat3()) setTimeout(() => F3.load().catch(() => {}), 2500); }
 addEventListener('pagehide', stop);
 const hot = window.claude?.hot; hot?.snapshot?.(() => ({ Q, open: openS ? [...openS] : null })); if (window.BOOT) BOOT.here = true; hot?.ready ? hot.ready(boot) : boot(hot?.data);
 // The last LED waits for the first 3D frame, then the loading screen opens. It always opens, even if something above failed.
